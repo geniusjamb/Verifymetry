@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: verifyme_root
+          MYSQL_DATABASE: verifyme
+          MYSQL_USER: verifyme
+          MYSQL_PASSWORD: verifyme
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u verifyme -pverifyme --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build -w @verifyme/shared
+      - run: npm run build -w @verifyme/api
+      - run: npm run build -w @verifyme/web

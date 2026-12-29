@@ -1,0 +1,28 @@
+{
+  "name": "verifyme",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VerifyMe prepaid digital-services marketplace",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web,worker -c blue,green,magenta \"npm run start:dev -w @verifyme/api\" \"npm run dev -w @verifyme/web\" \"npm run start:worker -w @verifyme/api\"",
+    "build": "npm run build -w @verifyme/shared && npm run build -w @verifyme/api && npm run build -w @verifyme/web",
+    "lint": "npm run lint -w @verifyme/api && npm run lint -w @verifyme/web",
+    "typecheck": "npm run typecheck -w @verifyme/shared && npm run typecheck -w @verifyme/api && npm run typecheck -w @verifyme/web",
+    "test": "npm run test -w @verifyme/api",
+    "db:up": "docker compose up -d mysql redis",
+    "db:migrate": "npm run prisma:migrate -w @verifyme/api",
+    "db:seed": "npm run prisma:seed -w @verifyme/api",
+    "db:studio": "npm run prisma:studio -w @verifyme/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

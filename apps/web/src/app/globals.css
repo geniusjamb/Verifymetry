@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #000000;
+  --paper: #ffffff;
+  --accent: #000000;
+  --accent-2: #d4d4d4;
+}
+
+html,
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.serif {
+  font-family: var(--font-serif), ui-serif, Georgia, serif;
+}
+
+.hero-grid {
+  background-image: radial-gradient(#00000022 1px, transparent 1px);
+  background-size: 16px 16px;
+}

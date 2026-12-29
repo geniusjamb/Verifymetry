@@ -1,0 +1,536 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  active
+  pending_verification
+  restricted
+  suspended
+}
+
+enum WalletStatus {
+  active
+  frozen
+}
+
+enum LedgerAccountType {
+  asset
+  liability
+  revenue
+  expense
+}
+
+enum LedgerSide {
+  debit
+  credit
+}
+
+enum LedgerTransactionType {
+  top_up
+  order_capture
+  reservation_release
+  refund
+  adjustment
+}
+
+enum LedgerTransactionStatus {
+  posted
+  void_compensating
+}
+
+enum ReservationStatus {
+  active
+  captured
+  released
+}
+
+enum PaymentIntentStatus {
+  created
+  pending
+  succeeded
+  failed
+  expired
+}
+
+enum ProductStatus {
+  draft
+  disabled
+  coming_soon
+  active
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+}
+
+enum ProviderStatus {
+  disabled
+  healthy
+  degraded
+  unknown
+}
+
+enum OrderStatus {
+  created
+  queued
+  submitted
+  processing
+  partially_fulfilled
+  fulfilled
+  cancellation_requested
+  cancelled
+  failed
+  expired
+  refund_pending
+  refunded
+  partially_refunded
+  manual_review
+  closed
+}
+
+enum RefundStatus {
+  pending
+  approved
+  posted
+  rejected
+}
+
+enum TicketStatus {
+  open
+  pending
+  resolved
+  closed
+}
+
+model User {
+  id               String     @id @default(uuid())
+  emailNormalized  String     @unique @map("email_normalized")
+  email            String
+  name             String
+  passwordHash     String     @map("password_hash")
+  status           UserStatus @default(pending_verification)
+  emailVerifiedAt  DateTime?  @map("email_verified_at")
+  totpSecretEnc    String?    @map("totp_secret_enc")
+  totpEnabledAt    DateTime?  @map("totp_enabled_at")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  updatedAt        DateTime   @updatedAt @map("updated_at")
+
+  sessions        UserSession[]
+  roles           UserRole[]
+  wallets         Wallet[]
+  ledgerAccounts  LedgerAccount[]
+  paymentIntents  PaymentIntent[]
+  orders          Order[]
+  apiKeys         ApiKey[]
+  tickets         SupportTicket[]
+  auditLogs       AuditLog[]     @relation("ActorUser")
+
+  @@map("users")
+}
+
+model UserSession {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  sessionHash String    @map("session_hash")
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@index([sessionHash])
+  @@map("user_sessions")
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id             String           @id @default(uuid())
+  permissionCode String           @unique @map("permission_code")
+  roles          RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+  role         Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  roleId String @map("role_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model Wallet {
+  id                String       @id @default(uuid())
+  userId            String       @map("user_id")
+  currencyCode      String       @default("NGN") @map("currency_code")
+  status            WalletStatus @default(active)
+  balanceCacheMinor BigInt       @default(0) @map("balance_cache_minor")
+  version           Int          @default(0)
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+  user              User         @relation(fields: [userId], references: [id])
+  reservations      WalletReservation[]
+
+  @@unique([userId, currencyCode])
+  @@map("wallets")
+}
+
+model LedgerAccount {
+  id           String            @id @default(uuid())
+  uniqueKey    String            @unique @map("unique_key")
+  accountCode  String            @map("account_code")
+  accountType  LedgerAccountType @map("account_type")
+  ownerUserId  String?           @map("owner_user_id")
+  currencyCode String            @default("NGN") @map("currency_code")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  owner        User?             @relation(fields: [ownerUserId], references: [id])
+  entries      LedgerEntry[]
+
+  @@index([accountCode, ownerUserId])
+  @@map("ledger_accounts")
+}
+
+model LedgerTransaction {
+  id              String                   @id @default(uuid())
+  reference       String                   @unique
+  type            LedgerTransactionType
+  status          LedgerTransactionStatus  @default(posted)
+  idempotencyKey  String                   @map("idempotency_key")
+  relatedOrderId  String?                  @map("related_order_id")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  entries         LedgerEntry[]
+  order           Order?                   @relation(fields: [relatedOrderId], references: [id])
+
+  @@unique([type, idempotencyKey])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id            String            @id @default(uuid())
+  transactionId String            @map("transaction_id")
+  accountId     String            @map("account_id")
+  side          LedgerSide
+  amountMinor   BigInt            @map("amount_minor")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account       LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, createdAt])
+  @@map("ledger_entries")
+}
+
+model WalletReservation {
+  id          String             @id @default(uuid())
+  walletId    String             @map("wallet_id")
+  orderId     String             @unique @map("order_id")
+  amountMinor BigInt             @map("amount_minor")
+  status      ReservationStatus  @default(active)
+  expiresAt   DateTime?          @map("expires_at")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+  wallet      Wallet             @relation(fields: [walletId], references: [id])
+  order       Order              @relation(fields: [orderId], references: [id])
+
+  @@map("wallet_reservations")
+}
+
+model PaymentIntent {
+  id                 String               @id @default(uuid())
+  userId             String               @map("user_id")
+  provider           String
+  providerReference  String?              @unique @map("provider_reference")
+  amountMinor        BigInt               @map("amount_minor")
+  currencyCode       String               @default("NGN") @map("currency_code")
+  status             PaymentIntentStatus  @default(created)
+  idempotencyKey     String               @map("idempotency_key")
+  checkoutUrl        String?              @map("checkout_url")
+  createdAt          DateTime             @default(now()) @map("created_at")
+  updatedAt          DateTime             @updatedAt @map("updated_at")
+  user               User                 @relation(fields: [userId], references: [id])
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("payment_intents")
+}
+
+model PaymentEvent {
+  id               String    @id @default(uuid())
+  provider         String
+  providerEventId  String    @map("provider_event_id")
+  signatureValid   Boolean   @map("signature_valid")
+  payloadRef       String?   @map("payload_ref")
+  processedAt      DateTime? @map("processed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@unique([provider, providerEventId])
+  @@map("payment_events")
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  slug      String    @unique
+  name      String
+  products  Product[]
+
+  @@map("categories")
+}
+
+model Provider {
+  id                   String           @id @default(uuid())
+  name                 String
+  adapterKey           String           @map("adapter_key")
+  status               ProviderStatus   @default(unknown)
+  approvalStatus       ApprovalStatus   @default(pending) @map("approval_status")
+  credentialsSecretRef String?          @map("credentials_secret_ref")
+  healthStatus         String           @default("unknown") @map("health_status")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+  products             Product[]
+  orders               Order[]
+  events               ProviderEvent[]
+
+  @@map("providers")
+}
+
+model Product {
+  id                    String        @id @default(uuid())
+  categoryId            String        @map("category_id")
+  providerId            String        @map("provider_id")
+  name                  String
+  description           String
+  inputSchema           Json          @map("input_schema")
+  status                ProductStatus @default(draft)
+  policyVersion         String        @map("policy_version")
+  permittedUse          String        @map("permitted_use")
+  eligibility           String
+  deliveryConditions    String        @map("delivery_conditions")
+  cancellationRules     String        @map("cancellation_rules")
+  refundRules           String        @map("refund_rules")
+  currencyCode          String        @default("NGN") @map("currency_code")
+  approvalStatus        ApprovalStatus @default(pending) @map("approval_status")
+  approvalReviewedAt    DateTime?     @map("approval_reviewed_at")
+  createdAt             DateTime      @default(now()) @map("created_at")
+  updatedAt             DateTime      @updatedAt @map("updated_at")
+  category              Category      @relation(fields: [categoryId], references: [id])
+  provider              Provider      @relation(fields: [providerId], references: [id])
+  pricingRules          PricingRule[]
+  orders                Order[]
+
+  @@map("products")
+}
+
+model PricingRule {
+  id           String    @id @default(uuid())
+  productId    String    @map("product_id")
+  costMinor    BigInt    @map("cost_minor")
+  priceMinor   BigInt    @map("price_minor")
+  feeMinor     BigInt    @default(0) @map("fee_minor")
+  effectiveFrom DateTime @map("effective_from")
+  effectiveTo  DateTime? @map("effective_to")
+  version      Int
+  createdAt    DateTime  @default(now()) @map("created_at")
+  product      Product   @relation(fields: [productId], references: [id])
+
+  @@unique([productId, version])
+  @@map("pricing_rules")
+}
+
+model Order {
+  id              String      @id @default(uuid())
+  publicReference String      @unique @map("public_reference")
+  userId          String      @map("user_id")
+  productId       String      @map("product_id")
+  providerId      String      @map("provider_id")
+  status          OrderStatus @default(created)
+  priceSnapshot   Json        @map("price_snapshot")
+  inputPayload    Json        @map("input_payload")
+  idempotencyKey  String      @map("idempotency_key")
+  providerRef     String?     @map("provider_ref")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  user            User        @relation(fields: [userId], references: [id])
+  product         Product     @relation(fields: [productId], references: [id])
+  provider        Provider    @relation(fields: [providerId], references: [id])
+  events          OrderEvent[]
+  reservation     WalletReservation?
+  refunds         Refund[]
+  tickets         SupportTicket[]
+  ledgerTxns      LedgerTransaction[]
+  providerEvents  ProviderEvent[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@index([providerId, status])
+  @@map("orders")
+}
+
+model OrderEvent {
+  id         String      @id @default(uuid())
+  orderId    String      @map("order_id")
+  fromStatus OrderStatus @map("from_status")
+  toStatus   OrderStatus @map("to_status")
+  source     String
+  reasonCode String      @map("reason_code")
+  createdAt  DateTime    @default(now()) @map("created_at")
+  order      Order       @relation(fields: [orderId], references: [id])
+
+  @@map("order_events")
+}
+
+model ProviderEvent {
+  id              String    @id @default(uuid())
+  providerId      String    @map("provider_id")
+  externalEventId String    @map("external_event_id")
+  orderId         String?   @map("order_id")
+  eventType       String    @map("event_type")
+  payloadRef      String?   @map("payload_ref")
+  processedAt     DateTime? @map("processed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  provider        Provider  @relation(fields: [providerId], references: [id])
+  order           Order?    @relation(fields: [orderId], references: [id])
+
+  @@unique([providerId, externalEventId])
+  @@map("provider_events")
+}
+
+model Refund {
+  id             String       @id @default(uuid())
+  orderId        String       @map("order_id")
+  amountMinor    BigInt       @map("amount_minor")
+  currencyCode   String       @default("NGN") @map("currency_code")
+  reasonCode     String       @map("reason_code")
+  status         RefundStatus @default(pending)
+  approvedBy     String?      @map("approved_by")
+  calculationBasis Json       @map("calculation_basis")
+  ledgerTxnId    String?      @map("ledger_txn_id")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  order          Order        @relation(fields: [orderId], references: [id])
+
+  @@map("refunds")
+}
+
+model ApiKey {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  name        String
+  prefix      String
+  secretHash  String    @map("secret_hash")
+  scopes      Json
+  lastUsedAt  DateTime? @map("last_used_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@index([prefix])
+  @@map("api_keys")
+}
+
+model IdempotencyRecord {
+  id          String    @id @default(uuid())
+  scope       String
+  key         String
+  requestHash String    @map("request_hash")
+  responseRef Json      @map("response_ref")
+  status      String
+  expiresAt   DateTime  @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([scope, key])
+  @@map("idempotency_records")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id")
+  eventType     String    @map("event_type")
+  payload       Json
+  publishedAt   DateTime? @map("published_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}
+
+model SupportTicket {
+  id         String       @id @default(uuid())
+  userId     String       @map("user_id")
+  orderId    String?      @map("order_id")
+  category   String
+  subject    String
+  status     TicketStatus @default(open)
+  assignedTo String?      @map("assigned_to")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  user       User         @relation(fields: [userId], references: [id])
+  order      Order?       @relation(fields: [orderId], references: [id])
+  messages   TicketMessage[]
+
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id         String        @id @default(uuid())
+  ticketId   String        @map("ticket_id")
+  authorType String        @map("author_type")
+  authorId   String        @map("author_id")
+  body       String
+  internal   Boolean       @default(false)
+  createdAt  DateTime      @default(now()) @map("created_at")
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id])
+
+  @@map("ticket_messages")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorType  String   @map("actor_type")
+  actorId    String?  @map("actor_id")
+  action     String
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  reason     String?
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+  actor      User?    @relation("ActorUser", fields: [actorId], references: [id])
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
